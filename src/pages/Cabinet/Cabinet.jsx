@@ -1,30 +1,23 @@
 import { useEffect, useState } from 'react'
 import { useAuth } from '../../auth.jsx'
 import Logo from '../../components/Logo/Logo.jsx'
-import { login as verifyLogin } from '../../api/index.js'
+import {
+	getCards,
+	issueCard as createCard,
+	revealCard,
+	blockCard,
+	unblockCard,
+} from '../../api/index.js'
 
-const STORE = 'virtual_cards_demo_v1'
-const readCards = userId => {
-	try {
-		return JSON.parse(localStorage.getItem(`${STORE}_${userId}`)) || []
-	} catch {
-		return []
-	}
-}
-const makeNumber = () =>
-	Array.from({ length: 4 }, () =>
-		String(Math.floor(1000 + Math.random() * 9000)),
-	).join(' ')
-const makeCvv = () => String(Math.floor(100 + Math.random() * 900))
-const brandName = type => (type === 'visa' ? 'VISA' : 'mastercard')
+const brandName = () => 'CARD'
 
-function CardVisual({ card, revealed }) {
+function CardVisual({ card, revealed, secrets }) {
 	return (
 		<div
 			className={`pcard cabinet-virtual-card ${card.status === 'blocked' ? 'is-blocked' : ''}`}
 			aria-label={
 				revealed
-					? `Виртуальная карта ${card.number}`
+					? `Виртуальная карта ${secrets?.number || card.last4}`
 					: 'Скрытые данные виртуальной карты'
 			}
 		>
@@ -33,22 +26,24 @@ function CardVisual({ card, revealed }) {
 					<Logo />
 					Виртуальные карты
 				</span>
-				<small>{brandName(card.type)}</small>
+				<small>{brandName()}</small>
 			</div>
 			<div className='chip' aria-hidden='true' />
-			<div className='pn'>{revealed ? card.number : '•••• •••• •••• ••••'}</div>
+			<div className='pn'>
+				{revealed ? secrets.number : `•••• •••• •••• ${card.last4 || '••••'}`}
+			</div>
 			<div className='pb'>
 				<div>
 					<small>Владелец</small>
-					{revealed ? card.holder.toUpperCase() : '••••••••'}
+					{revealed ? secrets.holder.toUpperCase() : '••••••••'}
 				</div>
 				<div>
 					<small>Срок</small>
-					{revealed ? card.expiry : '••/••'}
+					{revealed ? secrets.expiry : '••/••'}
 				</div>
 				<div className='card-cvv'>
 					<small>CVV</small>
-					{revealed ? card.cvv || '•••' : '•••'}
+					{revealed ? secrets.cvv : '•••'}
 				</div>
 				<b>{card.currency}</b>
 			</div>
@@ -113,13 +108,15 @@ function Icon({ name }) {
 
 export default function Cabinet() {
 	const { user } = useAuth()
-	const [cards, setCards] = useState(() => readCards(user.id))
+	const [cards, setCards] = useState([])
+	const [loading, setLoading] = useState(true)
+	const [pageError, setPageError] = useState('')
+	const [revealedCards, setRevealedCards] = useState({})
 	const [modal, setModal] = useState(false)
 	const [holder, setHolder] = useState(user.fullName || '')
 	const [currency, setCurrency] = useState('USD')
 	const [confirmId, setConfirmId] = useState(null)
 	const [openMenuCardId, setOpenMenuCardId] = useState(null)
-	const [revealedIds, setRevealedIds] = useState([])
 	const [passwordCardId, setPasswordCardId] = useState(null)
 	const [password, setPassword] = useState('')
 	const [showPassword, setShowPassword] = useState(false)
@@ -129,45 +126,25 @@ export default function Cabinet() {
 	useEffect(() => {
 		document.title = 'Личный кабинет — Виртуальные карты'
 	}, [])
-	useEffect(() => {
-		if (cards.some(card => !card.cvv)) {
-			setCards(current =>
-				current.map(card => (card.cvv ? card : { ...card, cvv: makeCvv() })),
-			)
-		}
-	}, [cards])
-	useEffect(() => {
-		localStorage.setItem(`${STORE}_${user.id}`, JSON.stringify(cards))
-	}, [cards, user.id])
 
-	const issue = event => {
-		event.preventDefault()
-		const name = holder.trim()
-		if (!name) return
-		const card = {
-			id: crypto.randomUUID(),
-			number: makeNumber(),
-			cvv: makeCvv(),
-			holder: name,
-			type: 'visa',
-			currency,
-			expiry: `${String(new Date().getMonth() + 1).padStart(2, '0')}/${String(new Date().getFullYear() + 4).slice(-2)}`,
-			status: 'active',
-			createdAt: new Date().toISOString(),
+	useEffect(() => {
+		let cancelled = false
+		setLoading(true)
+		getCards()
+			.then(items => {
+				if (!cancelled) setCards(items)
+			})
+			.catch(error => {
+				if (!cancelled)
+					setPageError(error.message || 'Не удалось загрузить карты')
+			})
+			.finally(() => {
+				if (!cancelled) setLoading(false)
+			})
+		return () => {
+			cancelled = true
 		}
-		setCards(current => [card, ...current])
-		setModal(false)
-	}
-	const toggleCard = card => {
-		const nextStatus = card.status === 'active' ? 'blocked' : 'active'
-		setCards(current =>
-			current.map(item =>
-				item.id === card.id ? { ...item, status: nextStatus } : item,
-			),
-		)
-		setConfirmId(null)
-		setRevealedIds(current => current.filter(id => id !== card.id))
-	}
+	}, [])
 
 	const showCardPasswordForm = cardId => {
 		setPasswordCardId(cardId)
@@ -178,20 +155,54 @@ export default function Cabinet() {
 
 	const verifyCardPassword = async event => {
 		event.preventDefault()
+		if (!passwordCardId) return
 		setPasswordBusy(true)
 		setPasswordError('')
 		try {
-			await verifyLogin({ login: user.email || user.phone, password })
-			setRevealedIds(current => [
-				...current.filter(id => id !== passwordCardId),
-				passwordCardId,
-			])
+			const secrets = await revealCard(passwordCardId, password)
+			setRevealedCards(current => ({ ...current, [passwordCardId]: secrets }))
 			setPasswordCardId(null)
 			setPassword('')
-		} catch {
-			setPasswordError('Неверный пароль. Попробуйте ещё раз.')
+		} catch (error) {
+			setPasswordError(error.message || 'Не удалось проверить пароль')
 		} finally {
 			setPasswordBusy(false)
+		}
+	}
+
+	const issue = async event => {
+		event.preventDefault()
+		const name = holder.trim()
+		if (!name) return
+		try {
+			const card = await createCard({ holderName: name, currency })
+			setCards(current => [card, ...current])
+			setModal(false)
+			setPageError('')
+		} catch (error) {
+			setPageError(error.message || 'Не удалось выпустить карту')
+		}
+	}
+
+	const toggleCard = async card => {
+		try {
+			const updated =
+				card.status === 'active'
+					? await blockCard(card.id)
+					: await unblockCard(card.id)
+			setCards(current =>
+				current.map(item => (item.id === card.id ? updated : item)),
+			)
+			setRevealedCards(current => {
+				const next = { ...current }
+				delete next[card.id]
+				return next
+			})
+			setConfirmId(null)
+			setOpenMenuCardId(null)
+			setPageError('')
+		} catch (error) {
+			setPageError(error.message || 'Не удалось изменить статус карты')
 		}
 	}
 
@@ -199,11 +210,15 @@ export default function Cabinet() {
 	const blockedCards = cards.filter(card => card.status === 'blocked')
 	const renderCard = card => (
 		<article className='managed-card' key={card.id}>
-			<CardVisual card={card} revealed={revealedIds.includes(card.id)} />
+			<CardVisual
+				card={card}
+				revealed={Boolean(revealedCards[card.id])}
+				secrets={revealedCards[card.id]}
+			/>
 			<div className='managed-card-info'>
 				<div className='managed-card-title'>
 					<b>
-						{brandName(card.type)} · {card.currency}
+						{brandName()} · {card.currency}
 					</b>
 					<span className={`status-pill ${card.status}`}>
 						{card.status === 'active' ? '● Активна' : '● Заблокирована'}
@@ -260,13 +275,15 @@ export default function Cabinet() {
 											</>
 										) : (
 											<>
-												{revealedIds.includes(card.id) ? (
+												{Boolean(revealedCards[card.id]) ? (
 													<button
 														type='button'
 														onClick={() => {
-															setRevealedIds(current =>
-																current.filter(id => id !== card.id),
-															)
+															setRevealedCards(current => {
+																const next = { ...current }
+																delete next[card.id]
+																return next
+															})
 															setOpenMenuCardId(null)
 														}}
 													>
@@ -289,9 +306,11 @@ export default function Cabinet() {
 													type='button'
 													className='danger'
 													onClick={() => {
-														setRevealedIds(current =>
-															current.filter(id => id !== card.id),
-														)
+														setRevealedCards(current => {
+															const next = { ...current }
+															delete next[card.id]
+															return next
+														})
 														setConfirmId(card.id)
 													}}
 												>
@@ -357,7 +376,14 @@ export default function Cabinet() {
 						<Icon name='plus' /> Выпустить карту
 					</button>
 				</div>
-				{cards.length === 0 ? (
+				{pageError && (
+					<p className='password-error' role='alert'>
+						{pageError}
+					</p>
+				)}
+				{loading ? (
+					<div className='cabinet-empty'>Загрузка карт…</div>
+				) : cards.length === 0 ? (
 					<div className='cabinet-empty'>
 						<div className='empty-illustration'>
 							<Icon name='card' />

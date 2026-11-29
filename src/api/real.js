@@ -9,8 +9,15 @@ const toUser = d => ({
 	email: d.email ?? null,
 	phone: d.phone ?? null,
 })
+const toCard = card => ({
+	id: card.id,
+	holder: card.holder_name ?? '',
+	currency: card.currency,
+	status: card.status,
+	last4: card.last4,
+	createdAt: card.created_at,
+})
 
-// POST /auth/register
 export async function register({ fullName, phone, email, password, consent }) {
 	const data = await request('/auth/register', {
 		method: 'POST',
@@ -24,8 +31,6 @@ export async function register({ fullName, phone, email, password, consent }) {
 	})
 	return toUser(data.user)
 }
-
-// POST /auth/login
 export async function login({ login, password }) {
 	const data = await request('/auth/login', {
 		method: 'POST',
@@ -33,13 +38,9 @@ export async function login({ login, password }) {
 	})
 	return toUser(data.user)
 }
-
-// POST /auth/logout
 export async function logout() {
 	await request('/auth/logout', { method: 'POST' })
 }
-
-// GET /auth/me — текущий пользователь по куке; 401 значит «не вошёл», это не ошибка
 export async function me() {
 	try {
 		return toUser((await request('/auth/me')).user)
@@ -48,3 +49,40 @@ export async function me() {
 		throw e
 	}
 }
+
+// Cards API. Полные реквизиты возвращаются только отдельным запросом reveal.
+export async function getCards() {
+	const data = await request('/cards')
+	return data.cards.map(toCard)
+}
+export async function issueCard({ holderName, currency }) {
+	const data = await request('/cards', {
+		method: 'POST',
+		body: {
+			holder_name: holderName.trim(),
+			currency,
+		},
+	})
+	return toCard(data.card)
+}
+export async function revealCard(cardId, password) {
+	const data = await request(`/cards/${encodeURIComponent(cardId)}/reveal`, {
+		method: 'POST',
+		body: { password },
+	})
+	return {
+		id: data.card.id,
+		number: data.card.number,
+		holder: data.card.holder_name,
+		expiry: data.card.expiry,
+		cvv: data.card.cvv,
+	}
+}
+async function changeCardStatus(cardId, action) {
+	const data = await request(`/cards/${encodeURIComponent(cardId)}/${action}`, {
+		method: 'POST',
+	})
+	return toCard(data.card)
+}
+export const blockCard = cardId => changeCardStatus(cardId, 'block')
+export const unblockCard = cardId => changeCardStatus(cardId, 'unblock')

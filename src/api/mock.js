@@ -5,7 +5,14 @@ import { normalizePhone, splitLogin } from '../lib/contact.js'
 const DB = 'gz_mock_db'
 const SESSION = 'gz_mock_session'
 
-const load = () => JSON.parse(localStorage.getItem(DB)) || { users: [] }
+const load = () => {
+	const db = JSON.parse(localStorage.getItem(DB) || 'null') || {
+		users: [],
+		cards: [],
+	}
+	if (!Array.isArray(db.cards)) db.cards = []
+	return db
+}
 const save = db => localStorage.setItem(DB, JSON.stringify(db))
 const wait = v => new Promise(r => setTimeout(() => r(v), 200))
 const err = (status, code, message, fields) =>
@@ -76,3 +83,91 @@ export async function me() {
 	const u = load().users.find(x => x.id === localStorage.getItem(SESSION))
 	return u ? publicUser(u) : null
 }
+
+// Локальная имитация карточного API. Секреты хранятся только в mock-хранилище,
+// а интерфейс получает их исключительно через revealCard после проверки пароля.
+const publicCard = card => ({
+	id: card.id,
+	holder: card.holder,
+	currency: card.currency,
+	status: card.status,
+	last4: card.number.slice(-4),
+	createdAt: card.createdAt,
+})
+const mockCardNumber = () => {
+	const digits = Array.from({ length: 16 }, () =>
+		Math.floor(Math.random() * 10),
+	).join('')
+	return digits.match(/.{1,4}/g).join(' ')
+}
+export async function getCards() {
+	const userId = localStorage.getItem(SESSION)
+	return wait(
+		load()
+			.cards.filter(card => card.userId === userId)
+			.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+			.map(publicCard),
+	)
+}
+export async function issueCard({ holderName, currency }) {
+	const userId = localStorage.getItem(SESSION)
+	if (!userId) throw err(401, 'UNAUTHORIZED', 'Войдите в аккаунт')
+	const db = load()
+	const card = {
+		id: crypto.randomUUID(),
+		userId,
+		holder: holderName.trim(),
+		currency,
+		number: mockCardNumber(),
+		cvv: String(Math.floor(100 + Math.random() * 900)),
+		expiry: `${String(new Date().getMonth() + 1).padStart(2, '0')}/${String(new Date().getFullYear() + 4).slice(-2)}`,
+		status: 'active',
+		createdAt: new Date().toISOString(),
+	}
+	db.cards.push(card)
+	save(db)
+	return wait(publicCard(card))
+}
+export async function revealCard(cardId, password) {
+	const userId = localStorage.getItem(SESSION)
+	const db = load()
+	const user = db.users.find(item => item.id === userId)
+	if (!user || user.passwordHash !== (await sha256(password)))
+		throw err(403, 'INVALID_PASSWORD', 'Неверный пароль')
+	const card = db.cards.find(
+		item => item.id === cardId && item.userId === userId,
+	)
+	if (!card) throw err(404, 'CARD_NOT_FOUND', 'Карта не найдена')
+	if (card.status !== 'active')
+		throw err(
+			409,
+			'CARD_NOT_ACTIVE',
+			'Данные доступны только для активной карты',
+		)
+	return wait({
+		id: card.id,
+		number: card.number,
+		holder: card.holder,
+		expiry: card.expiry,
+		cvv: card.cvv,
+	})
+}
+async function mockChangeStatus(cardId, status) {
+	const userId = localStorage.getItem(SESSION)
+	const db = load()
+	const card = db.cards.find(
+		item => item.id === cardId && item.userId === userId,
+	)
+	if (!card) throw err(404, 'CARD_NOT_FOUND', 'Карта не найдена')
+	if (card.status === status)
+		throw err(
+			409,
+			'INVALID_STATUS',
+			'Действие недоступно для карты в текущем статусе',
+		)
+	card.status = status
+	save(db)
+	return wait(publicCard(card))
+}
+export const blockCard = cardId => mockChangeStatus(cardId, 'blocked')
+export const unblockCard = cardId => mockChangeStatus(cardId, 'active')
