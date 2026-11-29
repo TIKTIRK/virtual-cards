@@ -884,3 +884,10 @@
 	width: 16px;
 	height: 16px;
 }
+
+.cabinet-virtual-card .pb .card-cvv {
+	min-width: 0;
+}
+.cabinet-virtual-card .pb .card-cvv small {
+	display: block;
+}

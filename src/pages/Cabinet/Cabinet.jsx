@@ -11,14 +11,11 @@ const readCards = userId => {
 		return []
 	}
 }
-const money = value =>
-	new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'USD' }).format(
-		value,
-	)
 const makeNumber = () =>
 	Array.from({ length: 4 }, () =>
 		String(Math.floor(1000 + Math.random() * 9000)),
 	).join(' ')
+const makeCvv = () => String(Math.floor(100 + Math.random() * 900))
 const brandName = type => (type === 'visa' ? 'VISA' : 'mastercard')
 
 function CardVisual({ card, revealed }) {
@@ -48,6 +45,10 @@ function CardVisual({ card, revealed }) {
 				<div>
 					<small>Срок</small>
 					{revealed ? card.expiry : '••/••'}
+				</div>
+				<div className='card-cvv'>
+					<small>CVV</small>
+					{revealed ? card.cvv || '•••' : '•••'}
 				</div>
 				<b>{card.currency}</b>
 			</div>
@@ -80,12 +81,6 @@ function Icon({ name }) {
 		arrow: (
 			<>
 				<path d='M5 12h14M13 6l6 6-6 6' />
-			</>
-		),
-		shield: (
-			<>
-				<path d='M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z' />
-				<path d='m9 12 2 2 4-4' />
 			</>
 		),
 		close: (
@@ -121,7 +116,6 @@ export default function Cabinet() {
 	const [cards, setCards] = useState(() => readCards(user.id))
 	const [modal, setModal] = useState(false)
 	const [holder, setHolder] = useState(user.fullName || '')
-	const [type, setType] = useState('visa')
 	const [currency, setCurrency] = useState('USD')
 	const [confirmId, setConfirmId] = useState(null)
 	const [openMenuCardId, setOpenMenuCardId] = useState(null)
@@ -136,6 +130,13 @@ export default function Cabinet() {
 		document.title = 'Личный кабинет — Виртуальные карты'
 	}, [])
 	useEffect(() => {
+		if (cards.some(card => !card.cvv)) {
+			setCards(current =>
+				current.map(card => (card.cvv ? card : { ...card, cvv: makeCvv() })),
+			)
+		}
+	}, [cards])
+	useEffect(() => {
 		localStorage.setItem(`${STORE}_${user.id}`, JSON.stringify(cards))
 	}, [cards, user.id])
 
@@ -146,8 +147,9 @@ export default function Cabinet() {
 		const card = {
 			id: crypto.randomUUID(),
 			number: makeNumber(),
+			cvv: makeCvv(),
 			holder: name,
-			type,
+			type: 'visa',
 			currency,
 			expiry: `${String(new Date().getMonth() + 1).padStart(2, '0')}/${String(new Date().getFullYear() + 4).slice(-2)}`,
 			status: 'active',
@@ -509,28 +511,16 @@ export default function Cabinet() {
 									placeholder='Имя Фамилия'
 								/>
 							</label>
-							<div className='issue-form-row'>
-								<label>
-									Платёжная система
-									<select
-										value={type}
-										onChange={event => setType(event.target.value)}
-									>
-										<option value='visa'>Visa</option>
-										<option value='mastercard'>Mastercard</option>
-									</select>
-								</label>
-								<label>
-									Валюта
-									<select
-										value={currency}
-										onChange={event => setCurrency(event.target.value)}
-									>
-										<option value='USD'>USD</option>
-										<option value='EUR'>EUR</option>
-									</select>
-								</label>
-							</div>
+							<label>
+								Валюта
+								<select
+									value={currency}
+									onChange={event => setCurrency(event.target.value)}
+								>
+									<option value='USD'>USD</option>
+									<option value='EUR'>EUR</option>
+								</select>
+							</label>
 							<div className='modal-actions'>
 								<button
 									type='button'
