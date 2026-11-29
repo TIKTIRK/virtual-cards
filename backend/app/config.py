@@ -16,6 +16,10 @@ class Settings(BaseSettings):
     cookie_secure: bool = False             # True: кука только по HTTPS (нужно на боевом стенде)
     cookie_samesite: Literal["lax", "strict", "none"] = "lax"  # none: сайт и API на разных доменах
 
+    card_encryption_key: str            # ключ шифрования номеров карт, base64 от 32 байт
+    card_cvv_secret: str                # секрет для вычисления CVV
+    max_cards_per_user: int = 5         # сколько карт можно выпустить
+
 
 # один общий объект настроек
 settings = Settings()
