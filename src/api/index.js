@@ -17,6 +17,8 @@ export const {
 	me,
 	getCards,
 	issueCard,
+	topUpCard,
+	payByCard,
 	revealCard,
 	blockCard,
 	unblockCard,

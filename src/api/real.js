@@ -15,6 +15,7 @@ const toCard = card => ({
 	currency: card.currency,
 	status: card.status,
 	last4: card.last4,
+	balance: card.balance ?? 0,
 	createdAt: card.created_at,
 })
 
@@ -86,3 +87,18 @@ async function changeCardStatus(cardId, action) {
 }
 export const blockCard = cardId => changeCardStatus(cardId, 'block')
 export const unblockCard = cardId => changeCardStatus(cardId, 'unblock')
+
+export async function topUpCard(cardId, amount) {
+	const data = await request(`/cards/${encodeURIComponent(cardId)}/top-up`, {
+		method: 'POST',
+		body: { amount: Number(amount) },
+	})
+	return toCard(data.card)
+}
+export async function payByCard(cardId, amount, recipient) {
+	const data = await request(`/cards/${encodeURIComponent(cardId)}/pay`, {
+		method: 'POST',
+		body: { amount: Number(amount), recipient: recipient.trim() },
+	})
+	return toCard(data.card)
+}

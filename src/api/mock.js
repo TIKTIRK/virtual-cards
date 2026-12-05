@@ -92,6 +92,7 @@ const publicCard = card => ({
 	currency: card.currency,
 	status: card.status,
 	last4: card.number.slice(-4),
+	balance: card.balance || 0,
 	createdAt: card.createdAt,
 })
 const mockCardNumber = () => {
@@ -122,6 +123,7 @@ export async function issueCard({ holderName, currency }) {
 		cvv: String(Math.floor(100 + Math.random() * 900)),
 		expiry: `${String(new Date().getMonth() + 1).padStart(2, '0')}/${String(new Date().getFullYear() + 4).slice(-2)}`,
 		status: 'active',
+		balance: 0,
 		createdAt: new Date().toISOString(),
 	}
 	db.cards.push(card)
@@ -171,3 +173,43 @@ async function mockChangeStatus(cardId, status) {
 }
 export const blockCard = cardId => mockChangeStatus(cardId, 'blocked')
 export const unblockCard = cardId => mockChangeStatus(cardId, 'active')
+
+async function mockMoneyOperation(cardId, amountValue, type, recipient = '') {
+	const userId = localStorage.getItem(SESSION)
+	const db = load()
+	const card = db.cards.find(
+		item => item.id === cardId && item.userId === userId,
+	)
+	if (!card) throw err(404, 'CARD_NOT_FOUND', 'Карта не найдена')
+	if (card.status !== 'active')
+		throw err(
+			409,
+			'CARD_NOT_ACTIVE',
+			'Операции доступны только по активной карте',
+		)
+	const amount = Math.round(Number(amountValue) * 100)
+	if (!Number.isSafeInteger(amount) || amount <= 0)
+		throw err(422, 'INVALID_AMOUNT', 'Укажите корректную сумму')
+	if (type === 'PAYMENT' && (card.balance || 0) < amount)
+		throw err(409, 'INSUFFICIENT_FUNDS', 'Недостаточно средств на карте')
+	card.balance = (card.balance || 0) + (type === 'TOP_UP' ? amount : -amount)
+	db.transactions = db.transactions || []
+	db.transactions.push({
+		id: crypto.randomUUID(),
+		userId,
+		cardId,
+		type,
+		status: 'COMPLETED',
+		amount,
+		currency: card.currency,
+		balanceAfter: card.balance,
+		recipient,
+		createdAt: new Date().toISOString(),
+	})
+	save(db)
+	return wait(publicCard(card))
+}
+export const topUpCard = (cardId, amount) =>
+	mockMoneyOperation(cardId, amount, 'TOP_UP')
+export const payByCard = (cardId, amount, recipient) =>
+	mockMoneyOperation(cardId, amount, 'PAYMENT', recipient)

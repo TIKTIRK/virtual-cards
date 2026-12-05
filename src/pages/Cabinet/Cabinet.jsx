@@ -7,6 +7,8 @@ import {
 	revealCard,
 	blockCard,
 	unblockCard,
+	topUpCard,
+	payByCard,
 } from '../../api/index.js'
 
 const brandName = () => 'CARD'
@@ -122,6 +124,11 @@ export default function Cabinet() {
 	const [showPassword, setShowPassword] = useState(false)
 	const [passwordError, setPasswordError] = useState('')
 	const [passwordBusy, setPasswordBusy] = useState(false)
+	const [moneyModal, setMoneyModal] = useState(null)
+	const [moneyAmount, setMoneyAmount] = useState('')
+	const [moneyRecipient, setMoneyRecipient] = useState('')
+	const [moneyBusy, setMoneyBusy] = useState(false)
+	const [moneyError, setMoneyError] = useState('')
 
 	useEffect(() => {
 		document.title = 'Личный кабинет — Виртуальные карты'
@@ -184,6 +191,42 @@ export default function Cabinet() {
 		}
 	}
 
+	const openMoneyModal = (card, operation) => {
+		setMoneyModal({ card, operation })
+		setMoneyAmount('')
+		setMoneyRecipient('')
+		setMoneyError('')
+	}
+
+	const submitMoneyOperation = async event => {
+		event.preventDefault()
+		if (!moneyModal) return
+		setMoneyBusy(true)
+		setMoneyError('')
+		try {
+			const { card, operation } = moneyModal
+			const updated =
+				operation === 'top-up'
+					? await topUpCard(card.id, moneyAmount)
+					: await payByCard(card.id, moneyAmount, moneyRecipient)
+			setCards(current =>
+				current.map(item => (item.id === card.id ? updated : item)),
+			)
+			setMoneyModal(null)
+			setPageError('')
+		} catch (error) {
+			setMoneyError(error.message || 'Не удалось выполнить операцию')
+		} finally {
+			setMoneyBusy(false)
+		}
+	}
+
+	const formatBalance = card =>
+		new Intl.NumberFormat('ru-RU', {
+			style: 'currency',
+			currency: card.currency,
+		}).format((card.balance || 0) / 100)
+
 	const toggleCard = async card => {
 		try {
 			const updated =
@@ -224,14 +267,26 @@ export default function Cabinet() {
 						{card.status === 'active' ? '● Активна' : '● Заблокирована'}
 					</span>
 				</div>
+				<div className='managed-card-balance'>
+					<span>Баланс карты</span>
+					<strong>{formatBalance(card)}</strong>
+				</div>
 				<div className='managed-card-actions'>
 					{card.status === 'active' ? (
 						<>
 							<div className='card-primary-actions'>
-								<button type='button' className='text-action'>
+								<button
+									type='button'
+									className='text-action'
+									onClick={() => openMoneyModal(card, 'top-up')}
+								>
 									Пополнить
 								</button>
-								<button type='button' className='text-action'>
+								<button
+									type='button'
+									className='text-action'
+									onClick={() => openMoneyModal(card, 'pay')}
+								>
 									Оплатить
 								</button>
 							</div>
@@ -487,6 +542,97 @@ export default function Cabinet() {
 								</button>
 								<button type='submit' className='btn' disabled={passwordBusy}>
 									{passwordBusy ? 'Проверка…' : 'Показать данные'}
+								</button>
+							</div>
+						</form>
+					</section>
+				</div>
+			)}
+
+			{moneyModal && (
+				<div
+					className='cabinet-modal-backdrop'
+					role='presentation'
+					onMouseDown={event => {
+						if (event.target === event.currentTarget) setMoneyModal(null)
+					}}
+				>
+					<section
+						className='cabinet-modal'
+						role='dialog'
+						aria-modal='true'
+						aria-labelledby='money-title'
+					>
+						<div className='modal-head'>
+							<div>
+								<div className='cabinet-eyebrow'>
+									{moneyModal.operation === 'top-up'
+										? 'ПОПОЛНЕНИЕ КАРТЫ'
+										: 'ОПЛАТА КАРТОЙ'}
+								</div>
+								<h2 id='money-title'>
+									{moneyModal.operation === 'top-up'
+										? 'Пополнить баланс'
+										: 'Новая оплата'}
+								</h2>
+							</div>
+							<button
+								type='button'
+								className='modal-close'
+								onClick={() => setMoneyModal(null)}
+								aria-label='Закрыть'
+							>
+								<Icon name='close' />
+							</button>
+						</div>
+						<p className='modal-description'>
+							Текущий баланс: <b>{formatBalance(moneyModal.card)}</b>
+						</p>
+						<form className='issue-form' onSubmit={submitMoneyOperation}>
+							{moneyModal.operation === 'pay' && (
+								<label>
+									Получатель платежа
+									<input
+										value={moneyRecipient}
+										onChange={event => setMoneyRecipient(event.target.value)}
+										maxLength={100}
+										placeholder='Название магазина или услуги'
+										required
+									/>
+								</label>
+							)}
+							<label>
+								Сумма ({moneyModal.card.currency})
+								<input
+									type='number'
+									min='1'
+									step='1'
+									max='99999999'
+									value={moneyAmount}
+									onChange={event => setMoneyAmount(event.target.value)}
+									placeholder='Например, 25'
+									required
+								/>
+							</label>
+							{moneyError && (
+								<p className='password-error' role='alert'>
+									{moneyError}
+								</p>
+							)}
+							<div className='modal-actions'>
+								<button
+									type='button'
+									className='btn g'
+									onClick={() => setMoneyModal(null)}
+								>
+									Отмена
+								</button>
+								<button type='submit' className='btn' disabled={moneyBusy}>
+									{moneyBusy
+										? 'Обработка…'
+										: moneyModal.operation === 'top-up'
+											? 'Пополнить'
+											: 'Оплатить'}
 								</button>
 							</div>
 						</form>
