@@ -35,6 +35,7 @@ class CardOut(BaseModel):
     currency: str
     status: str            # active / blocked / issuing / closed / expired / issue_failed
     last4: str
+    balance: int           # в центах
     created_at: datetime
 
 

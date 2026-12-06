@@ -1,8 +1,9 @@
 import uuid
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, Header, Request, Response
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.audit import write_audit
@@ -14,10 +15,12 @@ from app.errors import api_error
 from app.limiter import limiter
 from app.models import User
 from app.models_cards import Card
+from app.models_transactions import Transaction
 from app.providers import get_provider
 from app.schemas_cards import (
     CardEnvelope, CardIssueIn, CardListOut, CardOut, CardSecrets, RevealIn, RevealOut,
 )
+from app.schemas_money import PayIn, TopUpIn, to_cents
 from app.security import verify_password
 
 router = APIRouter(prefix="/cards", tags=["cards"])
@@ -30,6 +33,7 @@ def _to_out(card: Card) -> CardOut:
         currency=card.currency,
         status=card.status.lower(),
         last4=card.pan_last4,
+        balance=card.balance,
         created_at=card.created_at,
     )
 
@@ -39,7 +43,7 @@ def _get_own_card(db: Session, user: User, card_id: uuid.UUID, lock: bool = Fals
     Чужая карта и несуществующая дают одинаковый ответ 404 (защита от подбора id)."""
     stmt = select(Card).where(Card.id == card_id, Card.user_id == user.id)
     if lock:
-        stmt = stmt.with_for_update()
+        stmt = stmt.with_for_update()      # блокировка строки на время изменения
     card = db.scalar(stmt)
     if card is None:
         raise api_error(404, "CARD_NOT_FOUND", "Карта не найдена")
@@ -72,7 +76,7 @@ def issue_card(
     card = Card(
         id=card_id,
         user_id=user.id,
-        pan_encrypted=encrypt_pan(issued.number, card_id),
+        pan_encrypted=encrypt_pan(issued.number, card_id),   # номер в БД только зашифрованным
         pan_last4=issued.number[-4:],
         expiry_month=issued.expiry_month,
         expiry_year=issued.expiry_year,
@@ -84,7 +88,7 @@ def issue_card(
     db.add(card)
     write_audit(db, request, user.id, "CARD_ISSUED", "card", card_id,
                 {"currency": data.currency.value})
-    db.commit()
+    db.commit()                            # карта и запись журнала сохраняются вместе
     db.refresh(card)
     return CardEnvelope(card=_to_out(card))
 
@@ -103,7 +107,7 @@ def reveal_card(
 
     if not verify_password(data.password, user.password_hash):
         write_audit(db, request, user.id, "CARD_REVEAL_FAILED", "card", card_id)
-        db.commit()
+        db.commit()                        # неудачную попытку фиксируем, потом отказываем
         raise api_error(403, "INVALID_PASSWORD", "Неверный пароль")
     if card.status != "ACTIVE":
         raise api_error(409, "CARD_NOT_ACTIVE", "Данные доступны только для активной карты")
@@ -112,7 +116,7 @@ def reveal_card(
     write_audit(db, request, user.id, "CARD_REVEALED", "card", card_id)
     db.commit()
 
-    response.headers["Cache-Control"] = "no-store"
+    response.headers["Cache-Control"] = "no-store"   # браузер не должен кэшировать реквизиты
     return RevealOut(card=CardSecrets(
         id=card.id,
         number=" ".join(pan[i:i + 4] for i in range(0, len(pan), 4)),
@@ -156,3 +160,114 @@ def unblock_card(
 ):
     return _change_status(request, db, user, card_id, "BLOCKED", "ACTIVE",
                           None, "CARD_UNBLOCKED")
+
+
+# Пополнение и оплата -------------------------------------------------------
+
+def _record_decline(
+    db: Session, request: Request, user: User, card: Card, op_type: str,
+    amount_cents: int, merchant: str | None, code: str,
+) -> None:
+    """Сохраняет отклонённую операцию (пополнение или оплату) в историю вместе с причиной."""
+    tx_id = uuid.uuid4()
+    db.add(Transaction(
+        id=tx_id, user_id=user.id, card_id=card.id, type=op_type, status="DECLINED",
+        amount=amount_cents, currency=card.currency, fee=0, merchant_name=merchant,
+        decline_code=code, balance_after=card.balance,
+    ))
+    details = {"card_id": str(card.id), "amount": amount_cents,
+               "currency": card.currency, "decline_code": code}
+    if merchant:
+        details["merchant"] = merchant
+    write_audit(db, request, user.id,
+                "CARD_TOPUP_DECLINED" if op_type == "TOPUP" else "CARD_PAYMENT_DECLINED",
+                "transaction", tx_id, details)
+
+
+def _money_operation(
+    request: Request, db: Session, user: User, card_id: uuid.UUID,
+    op_type: str, amount_cents: int, merchant: str | None, key: str | None,
+) -> Card:
+    """Пополнение (TOPUP) или оплата (PAYMENT)"""
+    # 1) находим карту и блокируем строку
+    card = _get_own_card(db, user, card_id, lock=True)
+
+    # 2) идемпотентность
+    if key:
+        done = db.scalar(select(Transaction).where(
+            Transaction.user_id == user.id, Transaction.idempotency_key == key))
+        if done:
+            if done.card_id != card.id or done.type != op_type or done.amount != amount_cents:
+                raise api_error(409, "IDEMPOTENCY_CONFLICT",
+                                "Этот ключ уже использован для другой операции")
+            return card
+
+    # 3) карта должна быть активной
+    if card.status != "ACTIVE":
+        if card.status == "BLOCKED":
+            _record_decline(db, request, user, card, op_type, amount_cents, merchant,
+                            "CARD_BLOCKED")
+            db.commit()
+        raise api_error(409, "CARD_NOT_ACTIVE", "Операции доступны только по активной карте")
+
+    # 4) хватает ли денег
+    if op_type == "PAYMENT" and card.balance < amount_cents:
+        _record_decline(db, request, user, card, op_type, amount_cents, merchant,
+                        "INSUFFICIENT_FUNDS")
+        db.commit()
+        raise api_error(409, "INSUFFICIENT_FUNDS", "Недостаточно средств на карте")
+
+    # 5) меняем баланс и пишем операцию
+    card.balance += amount_cents if op_type == "TOPUP" else -amount_cents
+    tx_id = uuid.uuid4()
+    db.add(Transaction(
+        id=tx_id, user_id=user.id, card_id=card.id, type=op_type, status="COMPLETED",
+        amount=amount_cents, currency=card.currency, fee=0, merchant_name=merchant,
+        balance_after=card.balance, idempotency_key=key,
+    ))
+    details = {"card_id": str(card.id), "amount": amount_cents, "currency": card.currency}
+    if merchant:
+        details["merchant"] = merchant      # название магазина попадает в журнал
+    write_audit(db, request, user.id,
+                "CARD_TOPUP" if op_type == "TOPUP" else "CARD_PAYMENT",
+                "transaction", tx_id, details)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise api_error(409, "OPERATION_CONFLICT", "Операцию не удалось выполнить, повторите попытку")
+    db.refresh(card)
+    return card
+
+
+def _clean_key(value: str | None) -> str | None:
+    value = (value or "").strip()
+    return value or None
+
+
+@router.post("/{card_id}/top-up", response_model=CardEnvelope)
+def top_up_card(
+    request: Request,
+    card_id: uuid.UUID,
+    data: TopUpIn,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key", max_length=64),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    card = _money_operation(request, db, user, card_id, "TOPUP",
+                            to_cents(data.amount), None, _clean_key(idempotency_key))
+    return CardEnvelope(card=_to_out(card))
+
+
+@router.post("/{card_id}/pay", response_model=CardEnvelope)
+def pay_by_card(
+    request: Request,
+    card_id: uuid.UUID,
+    data: PayIn,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key", max_length=64),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    card = _money_operation(request, db, user, card_id, "PAYMENT",
+                            to_cents(data.amount), data.recipient, _clean_key(idempotency_key))
+    return CardEnvelope(card=_to_out(card))
