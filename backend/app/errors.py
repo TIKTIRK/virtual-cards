@@ -37,7 +37,7 @@ async def validation_handler(request: Request, exc: RequestValidationError):
         field = loc[-1] if loc and isinstance(loc[-1], str) else None
         msg = err["msg"]
         if msg.startswith("Value error, "):
-            text = msg.removeprefix("Value error, ")      # наши русские сообщения из schemas.py
+            text = msg.removeprefix("Value error, ")
         elif (field, err["type"]) in BY_FIELD_AND_TYPE:
             text = BY_FIELD_AND_TYPE[(field, err["type"])]
         elif err["type"] in GENERIC:
@@ -52,7 +52,7 @@ async def validation_handler(request: Request, exc: RequestValidationError):
         status_code=422,
         content={"detail": {
             "code": "VALIDATION",
-            "message": top_message or "Проверьте введённые данные",
+            "message": top_message or (next(iter(fields.values())) if len(fields) == 1 else "Проверьте введённые данные"),
             "fields": fields,
         }},
     )
