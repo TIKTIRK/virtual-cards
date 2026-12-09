@@ -3,7 +3,8 @@ import { useMemo } from 'react'
 const C = 470,
 	R = 430
 
-export default function Globe() {
+export default function Globe({ side = 'right' }) {
+	const left = side === 'left'
 	const lines = useMemo(() => {
 		const out = [<circle key='c' cx={C} cy={C} r={R} />]
 		for (let i = 1; i < 8; i++) {
@@ -32,7 +33,7 @@ export default function Globe() {
 		return out
 	}, [])
 	return (
-		<div className='globe' aria-hidden='true'>
+		<div className={'globe' + (left ? ' globe-l' : '')} aria-hidden='true'>
 			<svg
 				viewBox='0 0 940 940'
 				fill='none'
@@ -40,14 +41,23 @@ export default function Globe() {
 				strokeWidth='1'
 			>
 				{lines}
-				<path className='route' d='M330 520 Q520 200 760 380' />
-				<circle className='dot' cx='330' cy='520' r='5' />
+				<path
+					className='route'
+					d={left ? 'M330 250 Q380 540 300 830' : 'M330 520 Q520 200 760 380'}
+				/>
 				<circle
 					className='dot'
-					cx='760'
-					cy='380'
+					cx={330}
+					cy={left ? 250 : 520}
 					r='5'
-					style={{ animationDelay: '1.2s' }}
+					style={left ? { animationDelay: '0.6s' } : undefined}
+				/>
+				<circle
+					className='dot'
+					cx={left ? 300 : 760}
+					cy={left ? 830 : 380}
+					r='5'
+					style={{ animationDelay: left ? '1.8s' : '1.2s' }}
 				/>
 			</svg>
 		</div>

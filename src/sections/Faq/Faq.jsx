@@ -8,7 +8,7 @@ export default function Faq() {
 		<section className='sec' id='faq'>
 			<div className='wrap fq'>
 				<Reveal>
-					<h2 style={{ marginBottom: 12 }}>Частые вопросы</h2>
+					<h2 className='fq-title'>Частые вопросы</h2>
 					{FAQ.map(([q, a], i) => {
 						const on = open === i
 						return (

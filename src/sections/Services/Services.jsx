@@ -2,7 +2,7 @@ import Reveal from '../../components/Reveal/Reveal.jsx'
 
 export default function Services() {
 	return (
-		<section className='sec' id='services'>
+		<section className='sec svc' id='services'>
 			<div className='wrap'>
 				<Reveal>
 					<h2>Какие сервисы можно оплатить</h2>

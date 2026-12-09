@@ -1,0 +1,12 @@
+.svc .wrap {
+	text-align: center;
+}
+.svc h2 {
+	font-size: clamp(2.2rem, 5.5vw, 3.8rem);
+}
+.svc .sub {
+	max-width: 62ch;
+	margin: clamp(16px, 2.5vw, 24px) auto 0;
+	font-size: clamp(1.05rem, 1.8vw, 1.25rem);
+	line-height: 1.6;
+}

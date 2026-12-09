@@ -8,8 +8,11 @@ const cookie = name =>
 		.find(c => c.startsWith(name + '='))
 		?.split('=')[1]
 
-export async function request(path, { method = 'GET', body } = {}) {
-	const headers = { Accept: 'application/json' }
+export async function request(
+	path,
+	{ method = 'GET', body, headers: extra } = {},
+) {
+	const headers = { Accept: 'application/json', ...extra }
 	if (body !== undefined) headers['Content-Type'] = 'application/json'
 	if (method !== 'GET') {
 		const csrf = cookie('csrf_token')

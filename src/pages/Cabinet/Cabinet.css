@@ -884,3 +884,32 @@
 	width: 16px;
 	height: 16px;
 }
+
+.cabinet-virtual-card .pb .card-cvv {
+	min-width: 0;
+}
+.cabinet-virtual-card .pb .card-cvv small {
+	display: block;
+}
+
+.managed-card-balance {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	margin-top: 12px;
+	padding: 12px 13px;
+	border: 1px solid var(--line);
+	border-radius: 12px;
+	background: #f8f9ff;
+}
+.managed-card-balance span {
+	color: var(--mut);
+	font-size: 0.78rem;
+}
+.managed-card-balance strong {
+	color: var(--tx);
+	font-size: 1.05rem;
+	font-weight: 800;
+	font-variant-numeric: tabular-nums;
+}

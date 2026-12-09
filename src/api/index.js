@@ -10,5 +10,17 @@ if (USE_MOCK && import.meta.env.DEV)
 		'[api] работает заглушка: данные хранятся в localStorage браузера',
 	)
 
-export const { register, login, logout, me } = impl
+export const {
+	register,
+	login,
+	logout,
+	me,
+	getCards,
+	issueCard,
+	topUpCard,
+	payByCard,
+	revealCard,
+	blockCard,
+	unblockCard,
+} = impl
 export { ApiError, formErrors } from './errors.js'
