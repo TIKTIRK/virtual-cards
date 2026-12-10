@@ -6,7 +6,7 @@ from slowapi.errors import RateLimitExceeded
 from app.config import settings
 from app.errors import rate_limit_handler, validation_handler
 from app.limiter import limiter
-from app.routers import auth
+from app.routers import auth, cards
 
 app = FastAPI(title="Virtual Cards API")
 
@@ -23,6 +23,7 @@ app.add_middleware(
 )
 
 app.include_router(auth.router, prefix="/api")
+app.include_router(cards.router, prefix="/api")
 
 
 @app.get("/api/health", tags=["service"])
