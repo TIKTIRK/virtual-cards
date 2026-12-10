@@ -88,16 +88,18 @@ async function changeCardStatus(cardId, action) {
 export const blockCard = cardId => changeCardStatus(cardId, 'block')
 export const unblockCard = cardId => changeCardStatus(cardId, 'unblock')
 
-export async function topUpCard(cardId, amount) {
+export async function topUpCard(cardId, amount, idempotencyKey) {
 	const data = await request(`/cards/${encodeURIComponent(cardId)}/top-up`, {
 		method: 'POST',
+		headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
 		body: { amount: Number(amount) },
 	})
 	return toCard(data.card)
 }
-export async function payByCard(cardId, amount, recipient) {
+export async function payByCard(cardId, amount, recipient, idempotencyKey) {
 	const data = await request(`/cards/${encodeURIComponent(cardId)}/pay`, {
 		method: 'POST',
+		headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
 		body: { amount: Number(amount), recipient: recipient.trim() },
 	})
 	return toCard(data.card)

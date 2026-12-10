@@ -129,6 +129,7 @@ export default function Cabinet() {
 	const [moneyRecipient, setMoneyRecipient] = useState('')
 	const [moneyBusy, setMoneyBusy] = useState(false)
 	const [moneyError, setMoneyError] = useState('')
+	const [moneyKey, setMoneyKey] = useState('')
 
 	useEffect(() => {
 		document.title = 'Личный кабинет — Виртуальные карты'
@@ -192,6 +193,7 @@ export default function Cabinet() {
 	}
 
 	const openMoneyModal = (card, operation) => {
+		setMoneyKey(crypto.randomUUID())
 		setMoneyModal({ card, operation })
 		setMoneyAmount('')
 		setMoneyRecipient('')
@@ -207,8 +209,8 @@ export default function Cabinet() {
 			const { card, operation } = moneyModal
 			const updated =
 				operation === 'top-up'
-					? await topUpCard(card.id, moneyAmount)
-					: await payByCard(card.id, moneyAmount, moneyRecipient)
+					? await topUpCard(card.id, moneyAmount, moneyKey)
+					: await payByCard(card.id, moneyAmount, moneyRecipient, moneyKey)
 			setCards(current =>
 				current.map(item => (item.id === card.id ? updated : item)),
 			)

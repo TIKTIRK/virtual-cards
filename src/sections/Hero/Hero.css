@@ -21,10 +21,13 @@
 }
 .hin h1 {
 	max-width: 16ch;
+	font-weight: 700;
+	letter-spacing: -0.025em;
 }
 .lead {
 	color: var(--mut);
-	font-size: 1.1rem;
+	font-weight: 600;
+	font-size: 1.15rem;
 	max-width: 46ch;
 	margin-top: 22px;
 }

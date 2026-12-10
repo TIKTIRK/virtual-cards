@@ -1,6 +1,6 @@
 .globe {
 	position: absolute;
-	right: -16%;
+	right: -5%;
 	top: 50%;
 	transform: translateY(-44%);
 	width: min(1050px, 120vw);
@@ -8,6 +8,15 @@
 	pointer-events: none;
 	-webkit-mask-image: radial-gradient(circle, #000 34%, transparent 66%);
 	mask-image: radial-gradient(circle, #000 34%, transparent 66%);
+}
+.globe-l {
+	right: auto;
+	left: -16%;
+	width: min(820px, 100vw);
+	transform: translateY(-40%);
+}
+.globe-l .route {
+	opacity: 0.5;
 }
 .globe svg {
 	width: 100%;
@@ -31,5 +40,16 @@
 	50% {
 		transform: scale(1.9);
 		opacity: 0.5;
+	}
+}
+@media (max-width: 1199px) {
+	.globe-l .route,
+	.globe-l .dot {
+		display: none;
+	}
+}
+@media (max-width: 899px) {
+	.globe-l {
+		display: none;
 	}
 }
