@@ -104,3 +104,38 @@ export async function payByCard(cardId, amount, recipient, idempotencyKey) {
 	})
 	return toCard(data.card)
 }
+
+export async function getCardHistory(cardId, {
+	limit = 10,
+	offset = 0,
+	type,
+	status,
+} = {}) {
+	const params = new URLSearchParams({
+		limit: String(limit),
+		offset: String(offset),
+	})
+	if (type) params.set('type', type)
+	if (status) params.set('status', status)
+
+	const data = await request(
+		`/cards/${encodeURIComponent(cardId)}/history?${params.toString()}`,
+	)
+	return {
+		transactions: (data.transactions || []).map(item => ({
+			id: item.id,
+			type: item.type,
+			status: item.status,
+			amount: item.amount,
+			currency: item.currency,
+			merchant: item.merchant_name ?? null,
+			balanceAfter: item.balance_after,
+			createdAt: item.created_at,
+			declineCode: item.decline_code,
+			declineMessage: item.decline_message,
+		})),
+		total: Number(data.total ?? 0),
+		limit: Number(data.limit ?? limit),
+		offset: Number(data.offset ?? offset),
+	}
+}

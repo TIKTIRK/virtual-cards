@@ -22,5 +22,6 @@ export const {
 	revealCard,
 	blockCard,
 	unblockCard,
+	getCardHistory,
 } = impl
 export { ApiError, formErrors } from './errors.js'

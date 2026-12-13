@@ -213,3 +213,43 @@ export const topUpCard = (cardId, amount) =>
 	mockMoneyOperation(cardId, amount, 'TOP_UP')
 export const payByCard = (cardId, amount, recipient) =>
 	mockMoneyOperation(cardId, amount, 'PAYMENT', recipient)
+
+
+export async function getCardHistory(cardId, {
+	limit = 10,
+	offset = 0,
+	type,
+	status,
+} = {}) {
+	const userId = localStorage.getItem(SESSION)
+	const db = load()
+	const card = db.cards.find(item => item.id === cardId && item.userId === userId)
+	if (!card) throw err(404, 'CARD_NOT_FOUND', 'Карта не найдена')
+
+	const allTransactions = (db.transactions || [])
+		.filter(item => item.cardId === cardId && item.userId === userId)
+		.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
+
+	const normalizedType = value => value === 'TOP_UP' ? 'TOPUP' : value
+	const filtered = allTransactions.filter(item => {
+		if (type && normalizedType(item.type) !== type) return false
+		if (status && item.status !== status) return false
+		return true
+	})
+
+	const total = filtered.length
+	const transactions = filtered.slice(offset, offset + limit).map(item => ({
+		id: item.id,
+		type: normalizedType(item.type),
+		status: item.status,
+		amount: item.amount,
+		currency: item.currency,
+		merchant: item.merchant_name ?? item.recipient ?? item.merchant ?? null,
+		balanceAfter: item.balance_after ?? item.balanceAfter ?? null,
+		createdAt: item.created_at ?? item.createdAt,
+		declineCode: item.decline_code ?? item.declineCode ?? null,
+		declineMessage: item.decline_message ?? item.declineMessage ?? null,
+	}))
+
+	return wait({ transactions, total, limit, offset })
+}

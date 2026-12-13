@@ -3,6 +3,7 @@ import { useAuth } from '../../auth.jsx'
 import Logo from '../../components/Logo/Logo.jsx'
 import {
 	getCards,
+	getCardHistory,
 	issueCard as createCard,
 	revealCard,
 	blockCard,
@@ -130,6 +131,72 @@ export default function Cabinet() {
 	const [moneyBusy, setMoneyBusy] = useState(false)
 	const [moneyError, setMoneyError] = useState('')
 	const [moneyKey, setMoneyKey] = useState('')
+	const [historyModal, setHistoryModal] = useState(null)
+	const [historyItems, setHistoryItems] = useState([])
+	const [historyTotal, setHistoryTotal] = useState(0)
+	const [historyType, setHistoryType] = useState('')
+	const [historyStatus, setHistoryStatus] = useState('')
+	const [historyOffset, setHistoryOffset] = useState(0)
+	const historyLimit = 10
+	const [historyLoading, setHistoryLoading] = useState(false)
+	const [historyError, setHistoryError] = useState('')
+
+	const notify = (message, type = 'success') => {
+		window.dispatchEvent(
+			new CustomEvent('virtual-card:notification', {
+				detail: { message, type },
+			}),
+		)
+	}
+
+	const openHistory = card => {
+		setOpenMenuCardId(null)
+		setHistoryModal(card)
+		setHistoryItems([])
+		setHistoryTotal(0)
+		setHistoryType('')
+		setHistoryStatus('')
+		setHistoryOffset(0)
+		setHistoryError('')
+	}
+
+	useEffect(() => {
+		if (!historyModal) return undefined
+		let cancelled = false
+		setHistoryLoading(true)
+		setHistoryError('')
+		getCardHistory(historyModal.id, {
+			limit: historyLimit,
+			offset: historyOffset,
+			type: historyType || undefined,
+			status: historyStatus || undefined,
+		})
+			.then(result => {
+				if (cancelled) return
+				setHistoryItems(result.transactions)
+				setHistoryTotal(result.total)
+			})
+			.catch(error => {
+				if (!cancelled)
+					setHistoryError(
+						error.message || 'Не удалось загрузить историю операций',
+					)
+			})
+			.finally(() => {
+				if (!cancelled) setHistoryLoading(false)
+			})
+		return () => {
+			cancelled = true
+		}
+	}, [historyModal?.id, historyType, historyStatus, historyOffset])
+
+	const formatHistoryDate = value =>
+		value
+			? new Intl.DateTimeFormat('ru-RU', {
+					dateStyle: 'medium',
+					timeStyle: 'short',
+				}).format(new Date(value))
+			: 'Дата не указана'
 
 	useEffect(() => {
 		document.title = 'Личный кабинет — Виртуальные карты'
@@ -171,7 +238,9 @@ export default function Cabinet() {
 			setRevealedCards(current => ({ ...current, [passwordCardId]: secrets }))
 			setPasswordCardId(null)
 			setPassword('')
+			notify('Данные карты успешно открыты')
 		} catch (error) {
+			notify(error.message || 'Не удалось показать данные', 'error')
 			setPasswordError(error.message || 'Не удалось проверить пароль')
 		} finally {
 			setPasswordBusy(false)
@@ -187,7 +256,9 @@ export default function Cabinet() {
 			setCards(current => [card, ...current])
 			setModal(false)
 			setPageError('')
+			notify('Виртуальная карта успешно выпущена')
 		} catch (error) {
+			notify(error.message || 'Не удалось выпустить карту', 'error')
 			setPageError(error.message || 'Не удалось выпустить карту')
 		}
 	}
@@ -216,7 +287,13 @@ export default function Cabinet() {
 			)
 			setMoneyModal(null)
 			setPageError('')
+			notify(
+				operation === 'top-up'
+					? 'Карта успешно пополнена'
+					: 'Оплата успешно выполнена',
+			)
 		} catch (error) {
+			notify(error.message || 'Не удалось выполнить операцию', 'error')
 			setMoneyError(error.message || 'Не удалось выполнить операцию')
 		} finally {
 			setMoneyBusy(false)
@@ -246,7 +323,13 @@ export default function Cabinet() {
 			setConfirmId(null)
 			setOpenMenuCardId(null)
 			setPageError('')
+			notify(
+				card.status === 'active'
+					? 'Карта заблокирована'
+					: 'Карта разблокирована',
+			)
 		} catch (error) {
+			notify(error.message || 'Не удалось изменить статус карты', 'error')
 			setPageError(error.message || 'Не удалось изменить статус карты')
 		}
 	}
@@ -332,6 +415,10 @@ export default function Cabinet() {
 											</>
 										) : (
 											<>
+												<button type='button' onClick={() => openHistory(card)}>
+													<Icon name='card' />
+													История операций
+												</button>
 												{Boolean(revealedCards[card.id]) ? (
 													<button
 														type='button'
@@ -472,6 +559,187 @@ export default function Cabinet() {
 					</div>
 				)}
 			</section>
+
+			{historyModal && (
+				<div
+					className='cabinet-modal-backdrop'
+					role='presentation'
+					onMouseDown={event => {
+						if (event.target === event.currentTarget) setHistoryModal(null)
+					}}
+				>
+					<section
+						className='cabinet-modal history-modal'
+						role='dialog'
+						aria-modal='true'
+						aria-labelledby='history-title'
+					>
+						<div className='modal-head'>
+							<div>
+								<div className='cabinet-eyebrow'>ОПЕРАЦИИ ПО КАРТЕ</div>
+								<h2 id='history-title'>История операций</h2>
+								<p className='history-card-caption'>
+									•••• {historyModal.last4} · {historyModal.currency}
+								</p>
+							</div>
+							<button
+								type='button'
+								className='modal-close'
+								onClick={() => setHistoryModal(null)}
+								aria-label='Закрыть'
+							>
+								<Icon name='close' />
+							</button>
+						</div>
+						<div className='history-filters'>
+							<label>
+								<span>Тип операции</span>
+								<select
+									value={historyType}
+									onChange={event => {
+										setHistoryType(event.target.value)
+										setHistoryOffset(0)
+									}}
+								>
+									<option value=''>Все операции</option>
+									<option value='TOPUP'>Пополнения</option>
+									<option value='PAYMENT'>Оплаты</option>
+									<option value='REFUND'>Возвраты</option>
+								</select>
+							</label>
+							<label>
+								<span>Статус</span>
+								<select
+									value={historyStatus}
+									onChange={event => {
+										setHistoryStatus(event.target.value)
+										setHistoryOffset(0)
+									}}
+								>
+									<option value=''>Все статусы</option>
+									<option value='COMPLETED'>Выполнено</option>
+									<option value='DECLINED'>Отклонено</option>
+									<option value='CANCELLED'>Отменено</option>
+								</select>
+							</label>
+						</div>
+						{historyError ? (
+							<div className='history-state history-error' role='alert'>
+								{historyError}
+							</div>
+						) : historyLoading ? (
+							<div className='history-state'>Загружаем историю…</div>
+						) : historyItems.length === 0 ? (
+							<div className='history-state'>
+								<div className='history-empty-icon'>
+									<Icon name='card' />
+								</div>
+								<b>Операций не найдено</b>
+								<span>
+									{historyType || historyStatus
+										? 'Попробуй изменить параметры фильтрации.'
+										: 'Пополнения и оплаты по этой карте появятся здесь.'}
+								</span>
+							</div>
+						) : (
+							<>
+								<div className='history-results-caption'>
+									Показано {historyOffset + 1}–
+									{Math.min(historyOffset + historyItems.length, historyTotal)}{' '}
+									из {historyTotal}
+								</div>
+								<div className='history-list'>
+									{historyItems.map(item => {
+										const isIncoming = ['TOPUP', 'TOP_UP', 'REFUND'].includes(
+											item.type,
+										)
+										const operationTitle =
+											{
+												TOPUP: 'Пополнение карты',
+												TOP_UP: 'Пополнение карты',
+												PAYMENT: item.merchant || 'Оплата картой',
+												REFUND: item.merchant
+													? `Возврат · ${item.merchant}`
+													: 'Возврат средств',
+												FEE: 'Комиссия',
+											}[item.type] || 'Операция по карте'
+										const statusLabels = {
+											PENDING: 'В обработке',
+											COMPLETED: 'Выполнено',
+											DECLINED: item.declineMessage || 'Отклонено',
+											CANCELLED: 'Отменено',
+										}
+										const statusClass = (item.status || '').toLowerCase()
+										const amount = new Intl.NumberFormat('ru-RU', {
+											style: 'currency',
+											currency: item.currency,
+										}).format((item.amount || 0) / 100)
+										return (
+											<article className='history-item' key={item.id}>
+												<div
+													className={`history-operation-icon ${isIncoming ? 'incoming' : 'outgoing'}`}
+												>
+													<Icon name={isIncoming ? 'plus' : 'arrow'} />
+												</div>
+												<div className='history-operation-main'>
+													<b>{operationTitle}</b>
+													<small>{formatHistoryDate(item.createdAt)}</small>
+													<span className={`history-status ${statusClass}`}>
+														{statusLabels[item.status] || item.status}
+													</span>
+												</div>
+												<strong
+													className={
+														isIncoming
+															? 'history-amount incoming'
+															: 'history-amount'
+													}
+												>
+													{isIncoming ? '+' : '−'}
+													{amount}
+												</strong>
+											</article>
+										)
+									})}
+								</div>
+								{historyTotal > historyLimit && (
+									<div className='history-pagination'>
+										<button
+											type='button'
+											className='btn g'
+											disabled={historyOffset === 0 || historyLoading}
+											onClick={() =>
+												setHistoryOffset(value =>
+													Math.max(0, value - historyLimit),
+												)
+											}
+										>
+											Назад
+										</button>
+										<span>
+											Страница {Math.floor(historyOffset / historyLimit) + 1} из{' '}
+											{Math.ceil(historyTotal / historyLimit)}
+										</span>
+										<button
+											type='button'
+											className='btn g'
+											disabled={
+												historyOffset + historyLimit >= historyTotal ||
+												historyLoading
+											}
+											onClick={() =>
+												setHistoryOffset(value => value + historyLimit)
+											}
+										>
+											Вперёд
+										</button>
+									</div>
+								)}
+							</>
+						)}
+					</section>
+				</div>
+			)}
 
 			{passwordCardId && (
 				<div
