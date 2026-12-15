@@ -1,7 +1,8 @@
 import uuid
 from datetime import datetime, timezone
+from typing import Literal
 
-from fastapi import APIRouter, Depends, Header, Request, Response
+from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -20,6 +21,7 @@ from app.providers import get_provider
 from app.schemas_cards import (
     CardEnvelope, CardIssueIn, CardListOut, CardOut, CardSecrets, RevealIn, RevealOut,
 )
+from app.schemas_history import DECLINE_TEXT, HistoryOut, TransactionOut
 from app.schemas_money import PayIn, TopUpIn, to_cents
 from app.security import verify_password
 
@@ -200,7 +202,7 @@ def _money_operation(
             if done.card_id != card.id or done.type != op_type or done.amount != amount_cents:
                 raise api_error(409, "IDEMPOTENCY_CONFLICT",
                                 "Этот ключ уже использован для другой операции")
-            return card
+            return card                    # повтор: ничего не меняем, отдаём текущее состояние
 
     # 3) карта должна быть активной
     if card.status != "ACTIVE":
@@ -271,3 +273,54 @@ def pay_by_card(
     card = _money_operation(request, db, user, card_id, "PAYMENT",
                             to_cents(data.amount), data.recipient, _clean_key(idempotency_key))
     return CardEnvelope(card=_to_out(card))
+
+
+# История операций по карте -------------------------------------------------
+
+def _tx_out(tx: Transaction) -> TransactionOut:
+    return TransactionOut(
+        id=tx.id,
+        type=tx.type,
+        status=tx.status,
+        amount=tx.amount,
+        currency=tx.currency,
+        merchant_name=tx.merchant_name,
+        balance_after=tx.balance_after,
+        decline_code=tx.decline_code,
+        decline_message=DECLINE_TEXT.get(tx.decline_code) if tx.decline_code else None,
+        created_at=tx.created_at,
+    )
+
+
+@router.get("/{card_id}/history", response_model=HistoryOut)
+def card_history(
+    card_id: uuid.UUID,
+    limit: int = Query(50, ge=1, le=100),            # сколько операций вернуть за раз
+    offset: int = Query(0, ge=0),                    # сколько пропустить (для следующих страниц)
+    op_type: Literal["TOPUP", "PAYMENT", "REFUND", "FEE", "CARD_CLOSE"] | None = Query(
+        None, alias="type"),                         # фильтр по типу: ?type=PAYMENT
+    op_status: Literal["PENDING", "COMPLETED", "DECLINED", "CANCELLED"] | None = Query(
+        None, alias="status"),                       # фильтр по статусу: ?status=DECLINED
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    # сначала проверяем, что карта принадлежит пользователю (чужая даёт 404),
+    # а в запросе операций на всякий случай фильтруем и по user_id.
+    card = _get_own_card(db, user, card_id)
+    conditions = [Transaction.card_id == card.id, Transaction.user_id == user.id]
+    if op_type:
+        conditions.append(Transaction.type == op_type)
+    if op_status:
+        conditions.append(Transaction.status == op_status)
+
+    total = db.scalar(select(func.count()).select_from(Transaction).where(*conditions))
+    rows = db.scalars(
+        select(Transaction)
+        .where(*conditions)
+        .order_by(Transaction.created_at.desc(), Transaction.id.desc())  # новые сверху
+        .limit(limit)
+        .offset(offset)
+    ).all()
+    return HistoryOut(
+        transactions=[_tx_out(t) for t in rows], total=total, limit=limit, offset=offset
+    )
