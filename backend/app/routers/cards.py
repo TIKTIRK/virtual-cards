@@ -17,6 +17,7 @@ from app.limiter import limiter
 from app.models import User
 from app.models_cards import Card
 from app.models_transactions import Transaction
+from app.notifications import notify_card_issued, notify_card_status, notify_decline, notify_money
 from app.providers import get_provider
 from app.schemas_cards import (
     CardEnvelope, CardIssueIn, CardListOut, CardOut, CardSecrets, RevealIn, RevealOut,
@@ -88,9 +89,11 @@ def issue_card(
         status="ACTIVE",
     )
     db.add(card)
+    db.flush()
+    notify_card_issued(db, user.id, card)
     write_audit(db, request, user.id, "CARD_ISSUED", "card", card_id,
                 {"currency": data.currency.value})
-    db.commit()                            # карта и запись журнала сохраняются вместе
+    db.commit()                            # карта, уведомление и запись журнала сохраняются вместе
     db.refresh(card)
     return CardEnvelope(card=_to_out(card))
 
@@ -139,6 +142,7 @@ def _change_status(
     card.status = new_status
     card.status_reason = reason
     card.status_changed_at = datetime.now(timezone.utc)
+    notify_card_status(db, user.id, card, blocked=(new_status == "BLOCKED"))
     write_audit(db, request, user.id, action, "card", card_id,
                 {"old_status": old_status, "new_status": new_status, "reason": reason})
     db.commit()
@@ -172,11 +176,14 @@ def _record_decline(
 ) -> None:
     """Сохраняет отклонённую операцию (пополнение или оплату) в историю вместе с причиной."""
     tx_id = uuid.uuid4()
-    db.add(Transaction(
+    tx = Transaction(
         id=tx_id, user_id=user.id, card_id=card.id, type=op_type, status="DECLINED",
         amount=amount_cents, currency=card.currency, fee=0, merchant_name=merchant,
         decline_code=code, balance_after=card.balance,
-    ))
+    )
+    db.add(tx)
+    db.flush()
+    notify_decline(db, user.id, card, tx)
     details = {"card_id": str(card.id), "amount": amount_cents,
                "currency": card.currency, "decline_code": code}
     if merchant:
@@ -222,18 +229,21 @@ def _money_operation(
     # 5) меняем баланс и пишем операцию
     card.balance += amount_cents if op_type == "TOPUP" else -amount_cents
     tx_id = uuid.uuid4()
-    db.add(Transaction(
+    tx = Transaction(
         id=tx_id, user_id=user.id, card_id=card.id, type=op_type, status="COMPLETED",
         amount=amount_cents, currency=card.currency, fee=0, merchant_name=merchant,
         balance_after=card.balance, idempotency_key=key,
-    ))
+    )
     details = {"card_id": str(card.id), "amount": amount_cents, "currency": card.currency}
     if merchant:
         details["merchant"] = merchant      # название магазина попадает в журнал
-    write_audit(db, request, user.id,
+    try:
+        db.add(tx)
+        db.flush()
+        notify_money(db, user.id, card, tx)
+        write_audit(db, request, user.id,
                 "CARD_TOPUP" if op_type == "TOPUP" else "CARD_PAYMENT",
                 "transaction", tx_id, details)
-    try:
         db.commit()
     except IntegrityError:
         db.rollback()
