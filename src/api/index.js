@@ -23,5 +23,11 @@ export const {
 	blockCard,
 	unblockCard,
 	getCardHistory,
+	getNotifications,
+	getUnreadNotificationCount,
+	markNotificationRead,
+	markAllNotificationsRead,
+	clearNotifications,
 } = impl
+export const addMockNotification = mock.addMockNotification
 export { ApiError, formErrors } from './errors.js'

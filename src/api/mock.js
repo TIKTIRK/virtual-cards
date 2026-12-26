@@ -214,23 +214,22 @@ export const topUpCard = (cardId, amount) =>
 export const payByCard = (cardId, amount, recipient) =>
 	mockMoneyOperation(cardId, amount, 'PAYMENT', recipient)
 
-
-export async function getCardHistory(cardId, {
-	limit = 10,
-	offset = 0,
-	type,
-	status,
-} = {}) {
+export async function getCardHistory(
+	cardId,
+	{ limit = 10, offset = 0, type, status } = {},
+) {
 	const userId = localStorage.getItem(SESSION)
 	const db = load()
-	const card = db.cards.find(item => item.id === cardId && item.userId === userId)
+	const card = db.cards.find(
+		item => item.id === cardId && item.userId === userId,
+	)
 	if (!card) throw err(404, 'CARD_NOT_FOUND', 'Карта не найдена')
 
 	const allTransactions = (db.transactions || [])
 		.filter(item => item.cardId === cardId && item.userId === userId)
 		.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
 
-	const normalizedType = value => value === 'TOP_UP' ? 'TOPUP' : value
+	const normalizedType = value => (value === 'TOP_UP' ? 'TOPUP' : value)
 	const filtered = allTransactions.filter(item => {
 		if (type && normalizedType(item.type) !== type) return false
 		if (status && item.status !== status) return false
@@ -252,4 +251,128 @@ export async function getCardHistory(cardId, {
 	}))
 
 	return wait({ transactions, total, limit, offset })
+}
+
+// Локальная имитация Notifications API для режима разработки.
+const NOTIFICATIONS = 'gz_mock_notifications'
+
+const currentMockUserId = () => localStorage.getItem(SESSION)
+const loadMockNotifications = () => {
+	try {
+		const value = JSON.parse(localStorage.getItem(NOTIFICATIONS) || '{}')
+		return value && typeof value === 'object' ? value : {}
+	} catch {
+		return {}
+	}
+}
+const saveMockNotifications = value =>
+	localStorage.setItem(NOTIFICATIONS, JSON.stringify(value))
+
+export async function addMockNotification({
+	message,
+	type = 'success',
+	details = null,
+}) {
+	const userId = currentMockUserId()
+	if (!userId || !message) return null
+	const all = loadMockNotifications()
+	const items = all[userId] || []
+	const formatMoney = minorUnits =>
+		new Intl.NumberFormat('ru-RU', {
+			minimumFractionDigits: 2,
+			maximumFractionDigits: 2,
+		}).format((Number(minorUnits) || 0) / 100)
+	let notificationType = type === 'error' ? 'ACTION_FAILED' : 'ACTION_COMPLETED'
+	let title =
+		type === 'error' ? 'Не удалось выполнить действие' : 'Операция выполнена'
+	let body = message
+	if (
+		details &&
+		(details.operation === 'top-up' || details.operation === 'payment')
+	) {
+		const isTopUp = details.operation === 'top-up'
+		const currency = details.currency || 'USD'
+		const amount = formatMoney(details.amountMinor)
+		const balance = formatMoney(details.balanceAfter)
+		const sign = isTopUp ? '+' : '−'
+		notificationType = isTopUp ? 'TOPUP' : 'PAYMENT'
+		title = isTopUp ? 'Пополнение карты' : 'Оплата картой'
+		body = `Сумма: ${sign}${amount} ${currency}.`
+		if (!isTopUp && details.recipient)
+			body += ` Получатель: ${details.recipient}.`
+		if (details.cardLast4) body += ` Карта •••• ${details.cardLast4}.`
+		body += ` Баланс: ${balance} ${currency}.`
+	}
+	const item = {
+		id: crypto.randomUUID(),
+		type: notificationType,
+		level: type === 'error' ? 'error' : 'success',
+		title,
+		body,
+		cardId: details?.cardId || null,
+		transactionId: details?.transactionId || null,
+		isRead: false,
+		createdAt: new Date().toISOString(),
+	}
+	all[userId] = [item, ...items].slice(0, 100)
+	saveMockNotifications(all)
+	return item
+}
+
+export async function getNotifications({
+	limit = 50,
+	offset = 0,
+	unreadOnly = false,
+} = {}) {
+	const userId = currentMockUserId()
+	const all = loadMockNotifications()
+	const items = (all[userId] || [])
+		.slice()
+		.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
+	const filtered = unreadOnly ? items.filter(item => !item.isRead) : items
+	return wait({
+		notifications: filtered.slice(offset, offset + limit),
+		total: filtered.length,
+		unreadCount: items.filter(item => !item.isRead).length,
+	})
+}
+
+export async function getUnreadNotificationCount() {
+	const result = await getNotifications({ limit: 1 })
+	return result.unreadCount
+}
+
+export async function markNotificationRead(notificationId) {
+	const userId = currentMockUserId()
+	const all = loadMockNotifications()
+	const items = all[userId] || []
+	const item = items.find(notification => notification.id === notificationId)
+	if (!item) throw err(404, 'NOTIFICATION_NOT_FOUND', 'Уведомление не найдено')
+	item.isRead = true
+	saveMockNotifications(all)
+	return wait(item)
+}
+
+export async function markAllNotificationsRead() {
+	const userId = currentMockUserId()
+	const all = loadMockNotifications()
+	const items = all[userId] || []
+	let count = 0
+	items.forEach(item => {
+		if (!item.isRead) {
+			item.isRead = true
+			count += 1
+		}
+	})
+	saveMockNotifications(all)
+	return wait({ ok: true, count })
+}
+
+export async function clearNotifications() {
+	const userId = currentMockUserId()
+	const all = loadMockNotifications()
+	const count = (all[userId] || []).length
+	all[userId] = []
+	saveMockNotifications(all)
+	return wait({ ok: true, count })
 }

@@ -105,12 +105,10 @@ export async function payByCard(cardId, amount, recipient, idempotencyKey) {
 	return toCard(data.card)
 }
 
-export async function getCardHistory(cardId, {
-	limit = 10,
-	offset = 0,
-	type,
-	status,
-} = {}) {
+export async function getCardHistory(
+	cardId,
+	{ limit = 10, offset = 0, type, status } = {},
+) {
 	const params = new URLSearchParams({
 		limit: String(limit),
 		offset: String(offset),
@@ -138,4 +136,58 @@ export async function getCardHistory(cardId, {
 		limit: Number(data.limit ?? limit),
 		offset: Number(data.offset ?? offset),
 	}
+}
+
+// Notifications API
+const toNotification = item => ({
+	id: item.id,
+	type: item.type,
+	level: item.level,
+	title: item.title,
+	body: item.body ?? '',
+	cardId: item.card_id ?? null,
+	transactionId: item.transaction_id ?? null,
+	isRead: Boolean(item.is_read),
+	createdAt: item.created_at,
+})
+
+export async function getNotifications({
+	limit = 50,
+	offset = 0,
+	unreadOnly = false,
+} = {}) {
+	const params = new URLSearchParams({
+		limit: String(limit),
+		offset: String(offset),
+	})
+	if (unreadOnly) params.set('unread_only', 'true')
+	const data = await request(`/notifications?${params.toString()}`)
+	return {
+		notifications: (data.notifications || []).map(toNotification),
+		total: Number(data.total ?? 0),
+		unreadCount: Number(data.unread_count ?? 0),
+	}
+}
+
+export async function getUnreadNotificationCount() {
+	const data = await request('/notifications/unread-count')
+	return Number(data.count ?? 0)
+}
+
+export async function markNotificationRead(notificationId) {
+	const data = await request(
+		`/notifications/${encodeURIComponent(notificationId)}/read`,
+		{
+			method: 'POST',
+		},
+	)
+	return toNotification(data.notification)
+}
+
+export async function markAllNotificationsRead() {
+	return request('/notifications/read-all', { method: 'POST' })
+}
+
+export async function clearNotifications() {
+	return request('/notifications', { method: 'DELETE' })
 }

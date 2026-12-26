@@ -141,10 +141,10 @@ export default function Cabinet() {
 	const [historyLoading, setHistoryLoading] = useState(false)
 	const [historyError, setHistoryError] = useState('')
 
-	const notify = (message, type = 'success') => {
+	const notify = (message, type = 'success', details = null) => {
 		window.dispatchEvent(
 			new CustomEvent('virtual-card:notification', {
-				detail: { message, type },
+				detail: { message, type, details },
 			}),
 		)
 	}
@@ -291,6 +291,16 @@ export default function Cabinet() {
 				operation === 'top-up'
 					? 'Карта успешно пополнена'
 					: 'Оплата успешно выполнена',
+				'success',
+				{
+					operation: operation === 'top-up' ? 'top-up' : 'payment',
+					amountMinor: Math.round(Number(moneyAmount) * 100),
+					currency: card.currency,
+					cardLast4: card.last4,
+					balanceAfter: updated.balance,
+					recipient: moneyRecipient.trim(),
+					cardId: card.id,
+				},
 			)
 		} catch (error) {
 			notify(error.message || 'Не удалось выполнить операцию', 'error')

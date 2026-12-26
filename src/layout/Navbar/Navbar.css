@@ -208,9 +208,10 @@
 	overflow-y: auto;
 }
 .notification-item {
-	display: flex;
-	align-items: flex-start;
-	gap: 11px;
+	display: grid;
+	grid-template-columns: 27px minmax(0, 1fr) 7px;
+	align-items: start;
+	column-gap: 11px;
 	padding: 14px 17px;
 	border-bottom: 1px solid var(--line);
 }
@@ -312,4 +313,92 @@
 		right: -54px;
 		width: min(360px, calc(100vw - 20px));
 	}
+}
+
+/* Дополнительные состояния серверных уведомлений */
+.notification-item[role='button'] {
+	cursor: pointer;
+}
+.notification-item[role='button']:focus-visible {
+	outline: 2px solid var(--acc);
+	outline-offset: -2px;
+}
+.notification-title {
+	display: block;
+	margin: 0 0 4px;
+	font-size: 0.79rem;
+	line-height: 1.35;
+}
+.notification-unread-dot {
+	width: 7px;
+	height: 7px;
+	margin: 5px 0 0;
+	border-radius: 50%;
+	background: var(--acc);
+}
+.notification-unread-dot.is-hidden {
+	visibility: hidden;
+}
+.notification-state,
+.notification-error {
+	padding: 22px 18px;
+	color: var(--mut);
+	font-size: 0.8rem;
+	text-align: center;
+}
+.notification-error {
+	display: grid;
+	gap: 9px;
+	color: #c23d3d;
+}
+.notification-error button {
+	justify-self: center;
+	border: 0;
+	background: transparent;
+	color: var(--acc);
+	font: 700 0.75rem var(--fb);
+	cursor: pointer;
+}
+.notification-item.is-error .notification-title {
+	color: #b83232;
+}
+
+/* Компактное отображение финансовых данных без рамки */
+.notification-details {
+	display: grid;
+	gap: 7px;
+	margin: 5px 0 8px;
+	padding: 0;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+}
+.notification-amount {
+	display: block;
+	margin-bottom: 5px;
+	font-size: 1rem;
+	font-weight: 800;
+	line-height: 1.3;
+}
+.notification-amount.is-positive {
+	color: #16834b;
+}
+.notification-amount.is-negative {
+	color: #bd4545;
+}
+.notification-detail-row {
+	display: flex;
+	justify-content: space-between;
+	align-items: baseline;
+	gap: 12px;
+	font-size: 0.76rem;
+	line-height: 1.35;
+}
+.notification-detail-row span {
+	color: var(--mut);
+}
+.notification-detail-row b {
+	text-align: right;
+	font-weight: 700;
+	overflow-wrap: anywhere;
 }

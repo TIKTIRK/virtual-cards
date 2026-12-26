@@ -1,22 +1,15 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import Logo from '../../components/Logo/Logo.jsx'
 import { useAuth } from '../../auth.jsx'
-
-function getStorageKey(user) {
-	if (!user) return null
-	return `virtual-cards-notifications:${user.id || user.email || user.fullName || 'account'}`
-}
-
-function readNotifications(key) {
-	if (!key || typeof window === 'undefined') return []
-	try {
-		const value = JSON.parse(window.localStorage.getItem(key) || '[]')
-		return Array.isArray(value) ? value : []
-	} catch {
-		return []
-	}
-}
+import {
+	USE_MOCK,
+	addMockNotification,
+	getNotifications,
+	markNotificationRead,
+	markAllNotificationsRead,
+	clearNotifications as clearNotificationsRequest,
+} from '../../api/index.js'
 
 function NotificationIcon() {
 	return (
@@ -35,18 +28,94 @@ function NotificationIcon() {
 	)
 }
 
+function formatNotificationDate(value) {
+	const date = new Date(value)
+	if (Number.isNaN(date.getTime())) return ''
+	return new Intl.DateTimeFormat('ru-RU', {
+		day: 'numeric',
+		month: 'short',
+		hour: '2-digit',
+		minute: '2-digit',
+	}).format(date)
+}
+
+function getNotificationDetails(item) {
+	const body = item.body || ''
+	const labeledAmountMatch = body.match(
+		/Сумма:\s*([+-]?\d[\d\s\u00a0\u202f]*,\d{2}\s+[A-Z]{3})/i,
+	)
+	const amountMatch =
+		labeledAmountMatch ||
+		body.match(/[+-]?\d[\d\s\u00a0\u202f]*,\d{2}\s+[A-Z]{3}/i)
+	const cardMatch = body.match(/(?:на карту|Карта)\s*•{2,4}\s*(\d{4})/i)
+	const balanceMatch = body.match(/Баланс:\s*([^.]*)/i)
+	const merchantMatch = body.match(/Получатель:\s*([^.]+)\./)
+	const reasonMatch = body.match(/Причина:\s*([^.]*)/i)
+	const isTopup = item.type === 'TOPUP' || item.type === 'TOPUP_DECLINED'
+	const isPayment = item.type === 'PAYMENT' || item.type === 'PAYMENT_DECLINED'
+	let amount = labeledAmountMatch?.[1] || amountMatch?.[0] || ''
+	if (amount && !amount.startsWith('+') && !amount.startsWith('-')) {
+		amount = `${isTopup ? '+' : isPayment ? '−' : ''}${amount}`
+	}
+	const cleanBody = body
+		.replace(/Баланс после операции[^\n.]*(?:\n|$)/i, '')
+		.replace(/Баланс:\s*[^.\n]*(?:\n|$)?/i, '')
+		.replace(/Сумма:\s*[+-]?\d[\d\s\u00a0\u202f]*,\d{2}\s+[A-Z]{3}/i, '')
+		.replace(/[+-]?\d[\d\s\u00a0\u202f]*,\d{2}\s+[A-Z]{3}/i, '')
+		.replace(/(?:на карту|Карта)\s*•{2,4}\s*\d{4}/i, '')
+		.replace(/Баланс:\s*[^.]*/i, '')
+		.replace(/Сумма:\s*/i, '')
+		.replace(/Баланс после операции[^\n.]*/i, '')
+		.replace(/Причина:\s*[^.]*/i, '')
+		.replace(/^\s*:\s*/, '')
+		.replace(/^[\s.,]+|[\s.,]+$/g, '')
+	return {
+		amount,
+		cardLast4: cardMatch?.[1] || '',
+		balance: balanceMatch?.[1]?.trim() || '',
+		merchant: isPayment ? merchantMatch?.[1]?.trim() || '' : '',
+		reason: reasonMatch?.[1]?.trim() || '',
+		description: cleanBody,
+		showStructured: Boolean(amountMatch || cardMatch || merchantMatch),
+	}
+}
+
 export default function Navbar() {
 	const [open, setOpen] = useState(false)
 	const [notificationsOpen, setNotificationsOpen] = useState(false)
+	const [notifications, setNotifications] = useState([])
+	const [unreadCount, setUnreadCount] = useState(0)
+	const [notificationsLoading, setNotificationsLoading] = useState(false)
+	const [notificationsError, setNotificationsError] = useState('')
+	const [notificationAction, setNotificationAction] = useState(false)
 	const { user, logout } = useAuth()
 	const navigate = useNavigate()
 	const { pathname } = useLocation()
 	const notificationRef = useRef(null)
-	const storageKey = getStorageKey(user)
-	const [notifications, setNotifications] = useState(() =>
-		readNotifications(storageKey),
+
+	const refreshNotifications = useCallback(
+		async (showLoading = false) => {
+			if (!user) {
+				setNotifications([])
+				setUnreadCount(0)
+				return
+			}
+			if (showLoading) setNotificationsLoading(true)
+			try {
+				const data = await getNotifications({ limit: 50, offset: 0 })
+				setNotifications(data.notifications)
+				setUnreadCount(data.unreadCount)
+				setNotificationsError('')
+			} catch (error) {
+				setNotificationsError(
+					error.message || 'Не удалось загрузить уведомления',
+				)
+			} finally {
+				if (showLoading) setNotificationsLoading(false)
+			}
+		},
+		[user],
 	)
-	const unreadCount = notifications.filter(item => !item.read).length
 
 	useEffect(() => {
 		setOpen(false)
@@ -54,31 +123,29 @@ export default function Navbar() {
 	}, [pathname])
 
 	useEffect(() => {
-		setNotifications(readNotifications(storageKey))
-	}, [storageKey])
+		if (!user) {
+			setNotifications([])
+			setUnreadCount(0)
+			return undefined
+		}
+		refreshNotifications()
+		const interval = window.setInterval(() => refreshNotifications(), 30000)
+		return () => window.clearInterval(interval)
+	}, [user, refreshNotifications])
 
 	useEffect(() => {
-		if (!user) return undefined
-		const receiveNotification = event => {
-			const { message, type = 'success' } = event.detail || {}
+		if (!user || !USE_MOCK) return undefined
+		const receiveNotification = async event => {
+			const { message, type = 'success', details = null } = event.detail || {}
 			if (!message) return
-			const item = {
-				id:
-					typeof crypto !== 'undefined' && crypto.randomUUID
-						? crypto.randomUUID()
-						: `${Date.now()}-${Math.random()}`,
-				message,
-				type,
-				createdAt: new Date().toISOString(),
-				read: false,
+			try {
+				await addMockNotification({ message, type, details })
+				await refreshNotifications()
+			} catch (error) {
+				setNotificationsError(
+					error.message || 'Не удалось сохранить уведомление',
+				)
 			}
-			setNotifications(current => {
-				const next = [item, ...current].slice(0, 50)
-				try {
-					window.localStorage.setItem(storageKey, JSON.stringify(next))
-				} catch {}
-				return next
-			})
 		}
 		window.addEventListener('virtual-card:notification', receiveNotification)
 		return () =>
@@ -86,7 +153,7 @@ export default function Navbar() {
 				'virtual-card:notification',
 				receiveNotification,
 			)
-	}, [user, storageKey])
+	}, [user, refreshNotifications])
 
 	useEffect(() => {
 		if (!notificationsOpen) return undefined
@@ -94,9 +161,8 @@ export default function Navbar() {
 			if (
 				notificationRef.current &&
 				!notificationRef.current.contains(event.target)
-			) {
+			)
 				setNotificationsOpen(false)
-			}
 		}
 		const handleEscape = event => {
 			if (event.key === 'Escape') setNotificationsOpen(false)
@@ -109,16 +175,61 @@ export default function Navbar() {
 		}
 	}, [notificationsOpen])
 
-	const saveNotifications = next => {
-		setNotifications(next)
-		try {
-			if (storageKey)
-				window.localStorage.setItem(storageKey, JSON.stringify(next))
-		} catch {}
+	const toggleNotifications = async () => {
+		const nextOpen = !notificationsOpen
+		setNotificationsOpen(nextOpen)
+		if (nextOpen) await refreshNotifications(true)
 	}
-	const markAllRead = () =>
-		saveNotifications(notifications.map(item => ({ ...item, read: true })))
-	const clearNotifications = () => saveNotifications([])
+
+	const markOneRead = async item => {
+		if (item.isRead || notificationAction) return
+		setNotificationAction(true)
+		try {
+			const updated = await markNotificationRead(item.id)
+			setNotifications(current =>
+				current.map(value => (value.id === updated.id ? updated : value)),
+			)
+			setUnreadCount(count => Math.max(0, count - 1))
+			setNotificationsError('')
+		} catch (error) {
+			setNotificationsError(error.message || 'Не удалось отметить уведомление')
+		} finally {
+			setNotificationAction(false)
+		}
+	}
+
+	const markAllRead = async () => {
+		if (!unreadCount || notificationAction) return
+		setNotificationAction(true)
+		try {
+			await markAllNotificationsRead()
+			setNotifications(current =>
+				current.map(item => ({ ...item, isRead: true })),
+			)
+			setUnreadCount(0)
+			setNotificationsError('')
+		} catch (error) {
+			setNotificationsError(error.message || 'Не удалось отметить уведомления')
+		} finally {
+			setNotificationAction(false)
+		}
+	}
+
+	const clearNotifications = async () => {
+		if (notificationAction) return
+		setNotificationAction(true)
+		try {
+			await clearNotificationsRequest()
+			setNotifications([])
+			setUnreadCount(0)
+			setNotificationsError('')
+		} catch (error) {
+			setNotificationsError(error.message || 'Не удалось очистить уведомления')
+		} finally {
+			setNotificationAction(false)
+		}
+	}
+
 	const close = () => setOpen(false)
 	const out = async () => {
 		close()
@@ -179,7 +290,7 @@ export default function Navbar() {
 								aria-label={`Уведомления${unreadCount ? `, непрочитанных: ${unreadCount}` : ''}`}
 								aria-expanded={notificationsOpen}
 								aria-haspopup='dialog'
-								onClick={() => setNotificationsOpen(value => !value)}
+								onClick={toggleNotifications}
 							>
 								<NotificationIcon />
 								{unreadCount > 0 && (
@@ -206,28 +317,92 @@ export default function Navbar() {
 											×
 										</button>
 									</div>
-									{notifications.length ? (
+									{notificationsError && (
+										<div className='notification-error' role='alert'>
+											{notificationsError}
+											<button
+												type='button'
+												onClick={() => refreshNotifications(true)}
+											>
+												Повторить
+											</button>
+										</div>
+									)}
+									{notificationsLoading ? (
+										<div className='notification-state'>
+											Загружаем уведомления…
+										</div>
+									) : notifications.length ? (
 										<>
 											<div className='notification-list'>
 												{notifications.map(item => (
 													<article
-														className={`notification-item ${item.read ? '' : 'unread'} ${item.type === 'error' ? 'is-error' : ''}`}
+														className={`notification-item ${item.isRead ? '' : 'unread'} ${item.level === 'error' ? 'is-error' : ''}`}
 														key={item.id}
+														onClick={() => markOneRead(item)}
+														onKeyDown={event => {
+															if (event.key === 'Enter' || event.key === ' ') {
+																event.preventDefault()
+																markOneRead(item)
+															}
+														}}
+														role='button'
+														tabIndex={item.isRead ? -1 : 0}
+														aria-label={
+															item.isRead
+																? item.title
+																: `${item.title}. Отметить прочитанным`
+														}
 													>
 														<span className='notification-status'>
-															{item.type === 'error' ? '!' : '✓'}
+															{item.level === 'error'
+																? '!'
+																: item.level === 'info'
+																	? 'i'
+																	: '✓'}
 														</span>
 														<div>
-															<p>{item.message}</p>
+															<b className='notification-title'>{item.title}</b>
+															{(() => {
+																const details = getNotificationDetails(item)
+																if (!details.showStructured)
+																	return item.body && <p>{item.body}</p>
+																return (
+																	<div className='notification-details'>
+																		{details.amount && (
+																			<strong
+																				className={`notification-amount ${details.amount.startsWith('+') ? 'is-positive' : details.amount.startsWith('−') || details.amount.startsWith('-') ? 'is-negative' : ''}`}
+																			>
+																				{details.amount}
+																			</strong>
+																		)}
+																		{details.merchant && (
+																			<div className='notification-detail-row'>
+																				<span>Получатель</span>
+																				<b>{details.merchant}</b>
+																			</div>
+																		)}
+																		{details.cardLast4 && (
+																			<div className='notification-detail-row'>
+																				<span>Карта</span>
+																				<b>•••• {details.cardLast4}</b>
+																			</div>
+																		)}
+																	</div>
+																)
+															})()}
+
 															<time dateTime={item.createdAt}>
-																{new Intl.DateTimeFormat('ru-RU', {
-																	day: 'numeric',
-																	month: 'short',
-																	hour: '2-digit',
-																	minute: '2-digit',
-																}).format(new Date(item.createdAt))}
+																{formatNotificationDate(item.createdAt)}
 															</time>
 														</div>
+														<span
+															className={`notification-unread-dot ${item.isRead ? 'is-hidden' : ''}`}
+															aria-label={
+																item.isRead ? undefined : 'Не прочитано'
+															}
+															aria-hidden={item.isRead ? 'true' : undefined}
+														/>
 													</article>
 												))}
 											</div>
@@ -235,11 +410,15 @@ export default function Navbar() {
 												<button
 													type='button'
 													onClick={markAllRead}
-													disabled={!unreadCount}
+													disabled={!unreadCount || notificationAction}
 												>
 													Отметить прочитанными
 												</button>
-												<button type='button' onClick={clearNotifications}>
+												<button
+													type='button'
+													onClick={clearNotifications}
+													disabled={notificationAction}
+												>
 													Очистить
 												</button>
 											</div>
