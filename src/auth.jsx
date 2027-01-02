@@ -9,6 +9,12 @@ export function AuthProvider({ children }) {
 	const [ready, setReady] = useState(false)
 
 	useEffect(() => {
+		const onExpired = () => setUser(null)
+		window.addEventListener('auth:expired', onExpired)
+		return () => window.removeEventListener('auth:expired', onExpired)
+	}, [])
+
+	useEffect(() => {
 		let alive = true
 		api
 			.me()
